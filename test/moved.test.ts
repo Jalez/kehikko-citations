@@ -63,7 +63,8 @@ describe('a project that moved', () => {
         throw new Error('ECONNREFUSED')
       }) as never,
     }
-    expect(await tool(now)).toContain('is not a project open in Kehikot')
+    /* Protocol 2.176's words for a host that does not answer: still a refusal, saying why. */
+    expect(await tool(now)).toContain('so nothing was done')
     const reply = await answer('GET', '/api/citations', new URLSearchParams({ project: now, epic: 'thesis' }), null)
     expect(reply?.status).toBe(503)
   })

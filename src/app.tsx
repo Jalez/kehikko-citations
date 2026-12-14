@@ -21,7 +21,7 @@ import { reading, writing, type Kept } from './live/keep.ts'
 import { DEFAULT_ORDER, ORDER_LABELS, order, type Ordering } from './live/order.ts'
 import { EVERYTHING, narrowing, sift, type Sifting } from './live/sift.ts'
 import { BrokenList, Row } from './view/citation-row.tsx'
-import { fallbackShows, HeaderFallback, headerDrawn, rememberHeaderDrawn } from './view/header-fallback.tsx'
+import { HeaderFallback, headerFallbackShows } from 'kehikot-module-protocol/client/header-fallback'
 import { headerOf, NO_DOCUMENT } from './header.ts'
 import { Toolbar } from './view/toolbar.tsx'
 import { cn } from '@/lib/utils.ts'
@@ -84,8 +84,6 @@ type Sight =
   | { at: 'read'; citations: Citations }
 
 export function App() {
-  /* Counts the presses a host sent: a host that sends one draws the header, and this page need not. */
-  const [pressed, setPressed] = useState(headerDrawn)
   const press = useRef<(press: { item: string; value?: string | boolean; place?: 'header' | 'footer'; text?: string }) => string | void>(() => 'Nothing is open here.')
   const [epics, setEpics] = useState<string[] | null>(null)
   const host = useHost<Kept>(
@@ -95,11 +93,7 @@ export function App() {
        * The epic list is enrichment, asked for on the greeting. Refused, unanswered, or asked of
        * a host that has never heard of the method, the page is unchanged but for one muted line.
        */
-      onPress: (pressing) => {
-        rememberHeaderDrawn()
-        setPressed(true)
-        return press.current(pressing)
-      },
+      onPress: (pressing) => press.current(pressing),
       onHello: () => {
         void host
           .request('epics.list')
@@ -116,7 +110,7 @@ export function App() {
     /* The kept view (protocol 2.70.0) keeps the filter and the order; not the document, which is a pick that holds only until the canvas moves. */
     { kept: KEPT, keepView: { except: ['document'] } },
   )
-  const { where, epic, parts, kept, remember, projectPath: project, header, drawsHeader, footer, drawsFooter, footerKinds, ready } = host
+  const { where, epic, parts, kept, remember, projectPath: project, header, footer, drawsFooter, footerKinds, ready } = host
   /* How this page's own server last answered: `down` when nothing did, `stale` when it is another process now. */
   const server = useServerStanding()
   const [documents, setDocuments] = useState<Brief[]>([])
@@ -311,8 +305,8 @@ export function App() {
     }
     return `Nothing here is called ${item}.`
   }
-  /* Drawn by the page itself where nobody frames it, or no host has pressed one of these items yet. */
-  const fallback = fallbackShows(where, drawsHeader, pressed)
+  /* Drawn by the page itself where no host draws the header (the protocol's one rule). */
+  const fallback = headerFallbackShows(host)
 
   if (whole) {
     return (
@@ -332,7 +326,7 @@ export function App() {
      * window, which says nothing at all about how wide this container is.
      */
     <div data-kehikot-page className="@container relative flex h-full min-w-0 flex-col text-foreground">
-      {fallback && items.length ? <HeaderFallback items={items} onPress={(p) => void press.current(p)} className="absolute top-1 right-1" /> : null}
+      <HeaderFallback host={host} items={items} onPress={(p) => void press.current(p)} className="absolute top-1 right-1" />
       {/* With a footer, the footer names the document and the .bib, and the epics without one. */}
       {!footed && <Head sight={sight} epics={epics} documents={documents} showing={showing} padded={fallback && items.length > 0} />}
       {listed && !searchFooted && (
