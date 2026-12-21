@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -157,17 +158,17 @@ describe('the ordinary doors', () => {
   })
 })
 
-describe('what an agent is told', () => {
-  const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const reply = await post('/mcp', {
-      jsonrpc: '2.0',
-      id: 9,
-      method: 'tools/call',
-      params: { name, arguments: { project, ...args } },
-    })
-    return (reply?.body as { result: { content: { text: string }[] } }).result.content[0]!.text
-  }
+const call = async (name: string, args: Record<string, unknown> = {}) => {
+  const reply = await post('/mcp', {
+    jsonrpc: '2.0',
+    id: 9,
+    method: 'tools/call',
+    params: { name, arguments: { project, ...args } },
+  })
+  return (reply?.body as { result: { content: { text: string }[] } }).result.content[0]!.text
+}
 
+describe('what an agent is told', () => {
   test('the bibliography names the uncited entry as UNCITED rather than as a zero', async () => {
     /* An agent scanning for a number will miss a `0`; it will not miss a word. */
     const text = await call('bibliography', { epic: 'thesis' })
@@ -241,32 +242,69 @@ describe('the manifest', () => {
 })
 
 describe('where the module that keeps documents says they are', () => {
-  test('the page and the tools read the epic folder its descriptor names, and fall back when it is gone', async () => {
-    const kept = join(project, 'kept', 'essay')
-    mkdirSync(kept, { recursive: true })
-    writeFileSync(join(kept, 'doc.tex'), '\\title{Kept}\n\\addbibresource{r.bib}\n\\begin{document}\\autocite{a}\\end{document}')
-    writeFileSync(join(kept, 'r.bib'), '@misc{a, title = {A}}')
-    const was = DOCUMENTS.find
-    let asked = 0
-    DOCUMENTS.find = async () => {
-      asked += 1
-      return { root: 'kept/{epic}', main: 'doc.tex' }
-    }
-    DOCUMENTS.forget()
-    try {
-      const documents = (await get('/api/documents'))?.body as { documents: { epic: string }[] }
-      expect(documents.documents.map((d) => d.epic)).toEqual(['essay'])
-      const read = (await get('/api/citations', 'epic=essay'))?.body as { ok: boolean; citations: { dir: string; files: string[] } }
-      expect(read.citations.dir.endsWith('kept/essay')).toBe(true)
-      expect(read.citations.files).toEqual(['doc.tex'])
-      /* Asked once, then remembered. */
-      expect(asked).toBe(1)
-    } finally {
-      DOCUMENTS.find = was
+  journey('UC-CITATIONS-10',
+    ["Given a venue stores its paper in a custom folder", async () => {
+      const kept = join(project, 'kept', 'essay')
+      mkdirSync(kept, { recursive: true })
+      writeFileSync(join(kept, 'doc.tex'), '\\title{Kept}\n\\addbibresource{r.bib}\n\\begin{document}\\autocite{a}\\end{document}')
+      writeFileSync(join(kept, 'r.bib'), '@misc{a, title = {A}}')
+      const was = DOCUMENTS.find
+      const asked = { count: 0 }
+      return { was, asked }
+    }],
+    ["When the host advertises the folder", async ({ was, asked }) => {
+      DOCUMENTS.find = async () => {
+        asked.count += 1
+        return { root: 'kept/{epic}', main: 'doc.tex' }
+      }
       DOCUMENTS.forget()
-    }
-    const back = (await get('/api/documents'))?.body as { documents: { epic: string }[] }
-    expect(back.documents.map((d) => d.epic)).toContain('thesis')
-    expect(back.documents.map((d) => d.epic)).not.toContain('essay')
-  })
+      return { was, asked }
+    }],
+    ["Then the document is found and ordinary discovery resumes when the provider leaves", async ({ was, asked }) => {
+      try {
+        const documents = (await get('/api/documents'))?.body as { documents: { epic: string }[] }
+        expect(documents.documents.map((d) => d.epic)).toEqual(['essay'])
+        const read = (await get('/api/citations', 'epic=essay'))?.body as { ok: boolean; citations: { dir: string; files: string[] } }
+        expect(read.citations.dir.endsWith('kept/essay')).toBe(true)
+        expect(read.citations.files).toEqual(['doc.tex'])
+        /* Asked once, then remembered. */
+        expect(asked.count).toBe(1)
+      } finally {
+        DOCUMENTS.find = was
+        DOCUMENTS.forget()
+      }
+      const back = (await get('/api/documents'))?.body as { documents: { epic: string }[] }
+      expect(back.documents.map((d) => d.epic)).toContain('thesis')
+      expect(back.documents.map((d) => d.epic)).not.toContain('essay')
+    }],
+  )
 })
+
+journey('UC-CITATIONS-12',
+  ["Given the thesis has a chapter with a missing citation", async () => {
+    expect((await get('/api/citations', 'epic=thesis'))?.body).toMatchObject({ ok: true })
+  }],
+  ["When the agent requests the bibliography and problems", async () => {
+    return Promise.all(['bibliography', 'problems'].map(name => call(name, { epic: 'thesis' })))
+  }],
+  ["Then both reports flag unused work and problems names the missing key", async ([list, issues]) => {
+    expect(list!).toContain('x1\tcited')
+    for (const report of [list, issues]) expect(report!).toContain('UNCITED\tnevercited')
+    expect(issues!).toContain('BROKEN CITE\tghost')
+  }],
+)
+
+journey('UC-CITATIONS-13',
+  ["Given a reference has an unclosed brace", async () => {
+    const dir = join(project, '.kehikot', 'paper', 'invalid')
+    mkdirSync(dir, { recursive: true })
+    writeFileSync(join(dir, 'main.tex'), '\\addbibresource{refs.bib}\n\\begin{document}Text\\end{document}')
+    writeFileSync(join(dir, 'refs.bib'), '@misc{bad, title={Missing end')
+  }],
+  ["When the agent asks for problems", async () => {
+    return call('problems', { epic: 'invalid' })
+  }],
+  ["Then the report identifies the bibliography and line", async (text) => {
+    expect(text).toContain('UNPARSED\trefs.bib:1')
+  }],
+)
