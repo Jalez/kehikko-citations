@@ -1,3 +1,4 @@
+import { journey } from '../behaviour/journey.ts'
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 
@@ -101,18 +102,26 @@ test('a hand pick holds only until the epic changes', async () => {
   expect(asked.at(-1)).toBe('b@/p')
 })
 
-test('a hand pick is dropped when the project changes, not asked of the new project', async () => {
-  const asked = serve()
-  await open({ epic: 'a', projectPath: '/p' })
-  await screen.findByText('Title of a')
-  await pickDocument('b')
-  await screen.findByText('Title of b')
+journey('UC-CITATIONS-4',
+  ["Given I selected document B by hand", async () => {
+    const asked = serve()
+    await open({ epic: 'a', projectPath: '/p' })
+    await screen.findByText('Title of a')
+    await pickDocument('b')
+    await screen.findByText('Title of b')
 
-  await move({ epic: 'a', projectPath: '/q' })
+    return asked
+  }],
+  ["When I move to another project", async (asked) => {
+    await move({ epic: 'a', projectPath: '/q' })
 
-  await waitFor(() => expect(asked.at(-1)).toBe('a@/q'))
-  expect(asked).not.toContain('b@/q')
-})
+    return asked
+  }],
+  ["Then only its current document is requested", async (asked) => {
+    await waitFor(() => expect(asked.at(-1)).toBe('a@/q'))
+    expect(asked).not.toContain('b@/q')
+  }],
+)
 
 test('with no epic and no pick the last document is not left drawn', async () => {
   serve()
@@ -131,7 +140,7 @@ test('with no epic and no pick the last document is not left drawn', async () =>
 /** Document `a` again, with three entries: cited from the introduction, from the methods, and from nowhere. */
 function serveThree() {
   const row = (key: string, ...files: string[]) => ({
-    key, type: 'article', line: 1, times: files.length, author: null, year: 2020, title: `Title of ${key}`, venue: null,
+    key, type: 'article', line: 1, times: files.length, author: null, year: key === "methods" ? 2024 : 2020, title: `Title of ${key}`, venue: null,
     where: files.map((file) => ({ file, line: 1, command: 'cite' })),
   })
   globalThis.fetch = (async (url: string) => {
@@ -154,46 +163,64 @@ const notice = () => screen.queryByTestId('focus') !== null || /outside the|pick
 const PARTS = (...picked: string[]) =>
   ['intro', 'methods'].map((id) => ({ id, heading: id, refs: [], picked: picked.includes(id), files: [`chapters/${id}.tex`] }))
 
-test('nothing ticked: every entry, every broken citation, and no line about parts', async () => {
-  serveThree()
-  await open({ epic: 'a', parts: PARTS() })
-  await screen.findByText('Title of intro')
-  expect(screen.getByText('Title of methods')).toBeTruthy()
-  expect(screen.getByText('Title of nowhere')).toBeTruthy()
-  expect(screen.getByText('typo')).toBeTruthy()
-  expect(screen.getByText('3 of 3')).toBeTruthy()
-  expect(screen.queryByTestId('focus')).toBeNull()
-})
+journey('UC-CITATIONS-1',
+  ["Given three entries and a broken key exist", async () => {
+    serveThree()
+  }],
+  ["When I open the document without picking parts", async () => {
+    await open({ epic: 'a', parts: PARTS() })
+  }],
+  ["Then I see all three entries and the broken key", async () => {
+    await screen.findByText('Title of intro')
+    expect(screen.getByText('Title of methods')).toBeTruthy()
+    expect(screen.getByText('Title of nowhere')).toBeTruthy()
+    expect(screen.getByText('typo')).toBeTruthy()
+    expect(screen.getByText('3 of 3')).toBeTruthy()
+    expect(screen.queryByTestId('focus')).toBeNull()
+  }],
+)
 
-test('a ticked part leaves the entries cited in its files, and no line says what was put aside', async () => {
-  serveThree()
-  await open({ epic: 'a', parts: PARTS() })
-  await screen.findByText('Title of intro')
+journey('UC-CITATIONS-2',
+  ["Given the full bibliography is open", async () => {
+    serveThree()
+    await open({ epic: 'a', parts: PARTS() })
+    await screen.findByText('Title of intro')
 
-  await move({ epic: 'a', parts: PARTS('intro') })
+  }],
+  ["When I pick the introduction", async () => {
+    await move({ epic: 'a', parts: PARTS('intro') })
 
-  expect(screen.getByText('Title of intro')).toBeTruthy()
-  expect(screen.queryByText('Title of methods')).toBeNull()
-  expect(screen.queryByText('Title of nowhere')).toBeNull()
-  expect(screen.queryByText('typo')).toBeNull()
-  expect(screen.getByText('1 of 3')).toBeTruthy()
-  expect(notice()).toBe(false)
-})
+  }],
+  ["Then only its cited entry remains", async () => {
+    expect(screen.getByText('Title of intro')).toBeTruthy()
+    expect(screen.queryByText('Title of methods')).toBeNull()
+    expect(screen.queryByText('Title of nowhere')).toBeNull()
+    expect(screen.queryByText('typo')).toBeNull()
+    expect(screen.getByText('1 of 3')).toBeTruthy()
+    expect(notice()).toBe(false)
+  }],
+)
 
-test('a tick does not close the entry somebody has open', async () => {
-  serveThree()
-  await open({ epic: 'a', parts: PARTS() })
-  fireEvent.click(await screen.findByText('Title of methods'))
+journey('UC-CITATIONS-3',
+  ["Given I am inspecting a methods entry", async () => {
+    serveThree()
+    await open({ epic: 'a', parts: PARTS() })
+    fireEvent.click(await screen.findByText('Title of methods'))
 
-  await move({ epic: 'a', parts: PARTS('intro') })
+  }],
+  ["When I pick the introduction", async () => {
+    await move({ epic: 'a', parts: PARTS('intro') })
 
-  expect(screen.getByText('Title of methods')).toBeTruthy()
-  /* It stays as it was, and nothing announces it. */
-  expect(notice()).toBe(false)
+  }],
+  ["Then the entry stays until I close it", async () => {
+    expect(screen.getByText('Title of methods')).toBeTruthy()
+    /* It stays as it was, and nothing announces it. */
+    expect(notice()).toBe(false)
 
-  fireEvent.click(screen.getByText('Title of methods'))
-  expect(screen.queryByText('Title of methods')).toBeNull()
-})
+    fireEvent.click(screen.getByText('Title of methods'))
+    expect(screen.queryByText('Title of methods')).toBeNull()
+  }],
+)
 
 test('parts that own none of the citing files leave one sentence in the empty place, not the filter’s and no second line', async () => {
   serveThree()
@@ -259,15 +286,21 @@ describe('the not-ready moments, each as the one shared cover', () => {
     expect(asked).toHaveLength(0)
   })
 
-  test('hosted with no project: no project, what this app would read, and the host’s theme on the document', async () => {
-    serve()
-    await open({ projectPath: null, theme: 'dark' })
-    expect(cover()?.getAttribute('data-cover')).toBe('no-project')
-    expect(document.body.textContent).toContain('No project is open — open one in Kehikot.')
-    expect(document.body.textContent).toContain('out of the open project')
-    expect(document.documentElement.classList.contains('dark')).toBe(true)
-    expect(document.documentElement.classList.contains('light')).toBe(false)
-  })
+  journey('UC-CITATIONS-5',
+    ["Given the host can show the bibliography", async () => {
+      serve()
+    }],
+    ["When I open it without a project", async () => {
+      await open({ projectPath: null, theme: 'dark' })
+    }],
+    ["Then the cover explains how to open a project", async () => {
+      expect(cover()?.getAttribute('data-cover')).toBe('no-project')
+      expect(document.body.textContent).toContain('No project is open — open one in Kehikot.')
+      expect(document.body.textContent).toContain('out of the open project')
+      expect(document.documentElement.classList.contains('dark')).toBe(true)
+      expect(document.documentElement.classList.contains('light')).toBe(false)
+    }],
+  )
 
   test('a project and an epic: loading under the head, then the list', async () => {
     let release = () => {}
@@ -286,27 +319,35 @@ describe('the not-ready moments, each as the one shared cover', () => {
     expect(cover()).toBeNull()
   })
 
-  test('its own server not answering says so under the head, and Try again reads again', async () => {
-    serve()
-    await open({ epic: 'a' })
-    await screen.findByText('Title of a')
+  journey('UC-CITATIONS-6',
+    ["Given the server stops responding", async () => {
+      serve()
+      await open({ epic: 'a' })
+      await screen.findByText('Title of a')
 
-    const working = globalThis.fetch
-    globalThis.fetch = (async () => {
-      throw new TypeError('Load failed')
-    }) as unknown as typeof fetch
-    await pickDocument('b')
-    await waitFor(() => expect(cover()?.getAttribute('data-cover')).toBe('down'))
-    expect(document.body.textContent).toContain('Bibliography’s own server is not answering.')
-    expect(document.body.textContent).not.toContain('Load failed')
-    /* The picker is still there: the cover is under the head, not over it. */
-    expect(document.querySelector('[data-header-fallback]')).toBeTruthy()
+      const working = globalThis.fetch
+      globalThis.fetch = (async () => {
+        throw new TypeError('Load failed')
+      }) as unknown as typeof fetch
+      return working
+    }],
+    ["When I choose another document", async (working) => {
+      await pickDocument('b')
+      return working
+    }],
+    ["Then I can retry and see the new document", async (working) => {
+      await waitFor(() => expect(cover()?.getAttribute('data-cover')).toBe('down'))
+      expect(document.body.textContent).toContain('Bibliography’s own server is not answering.')
+      expect(document.body.textContent).not.toContain('Load failed')
+      /* The picker is still there: the cover is under the head, not over it. */
+      expect(document.querySelector('[data-header-fallback]')).toBeTruthy()
 
-    globalThis.fetch = working
-    fireEvent.click(within(cover() as HTMLElement).getByRole('button', { name: 'Try again' }))
-    await screen.findByText('Title of b')
-    expect(cover()).toBeNull()
-  })
+      globalThis.fetch = working
+      fireEvent.click(within(cover() as HTMLElement).getByRole('button', { name: 'Try again' }))
+      await screen.findByText('Title of b')
+      expect(cover()).toBeNull()
+    }],
+  )
 
   test('a refusal that is not "no such document" is said in the server’s own words', async () => {
     globalThis.fetch = (async (url: string) => {
@@ -341,44 +382,52 @@ describe('the not-ready moments, each as the one shared cover', () => {
 })
 
 describe('the filter the host keeps', () => {
-  test('what was kept is applied on the greeting, nothing is written until somebody changes it, and another kehikko brings its own', async () => {
-    serve()
-    const sent: { state: unknown; kehikko?: number }[] = []
-    const hear = (event: MessageEvent) => {
-      const data = event.data as { type?: string; method?: string; params?: { state?: string; kehikko?: number } }
-      if (data?.type === 'kehikot.request' && data.method === 'state.set') sent.push({ state: KEPT.read(unwrapKept(data.params?.state ?? null).state), kehikko: data.params?.kehikko })
-    }
-    window.addEventListener('message', hear)
-    try {
-      const saved = { sifting: { query: 'zzz', standing: 'uncited' as const }, ordering: 'key' as const }
-      render(<App />)
-      await settle()
-      /* Not greeted: nothing is written, least of all the defaults. */
-      expect(sent).toHaveLength(0)
-      await greet({ epic: 'a', kehikko: { id: 1, name: 'One' }, kept: KEPT.write(saved) })
-      await settle(400)
-      /* Arriving writes nothing of the page's own: the defaults are never written over what was kept. (The kept
-         view, protocol 2.70.0, may write the view beside it; the page's own string goes through as it was.) */
-      expect(sent.every((one) => JSON.stringify(one.state) === JSON.stringify(saved))).toBe(true)
-      sent.length = 0
-      const search = () => (screen.getByRole('searchbox') as HTMLInputElement).value
-      expect(search()).toBe('zzz')
+  journey('UC-CITATIONS-7',
+    ["Given a host records changes", async () => {
+      serve()
+      const sent: { state: unknown; kehikko?: number }[] = []
+      const hear = (event: MessageEvent) => {
+        const data = event.data as { type?: string; method?: string; params?: { state?: string; kehikko?: number } }
+        if (data?.type === 'kehikot.request' && data.method === 'state.set') sent.push({ state: KEPT.read(unwrapKept(data.params?.state ?? null).state), kehikko: data.params?.kehikko })
+      }
+      return { sent, hear }
+    }],
+    ["When the page registers its state listener", async ({ sent, hear }) => {
+      window.addEventListener('message', hear)
+      return { sent, hear }
+    }],
+    ["Then each greeting restores its settings without overwriting them", async ({ sent, hear }) => {
+      try {
+        const saved = { sifting: { query: 'zzz', standing: 'uncited' as const }, ordering: 'key' as const }
+        render(<App />)
+        await settle()
+        /* Not greeted: nothing is written, least of all the defaults. */
+        expect(sent).toHaveLength(0)
+        await greet({ epic: 'a', kehikko: { id: 1, name: 'One' }, kept: KEPT.write(saved) })
+        await settle(400)
+        /* Arriving writes nothing of the page's own: the defaults are never written over what was kept. (The kept
+           view, protocol 2.70.0, may write the view beside it; the page's own string goes through as it was.) */
+        expect(sent.every((one) => JSON.stringify(one.state) === JSON.stringify(saved))).toBe(true)
+        sent.length = 0
+        const search = () => (screen.getByRole('searchbox') as HTMLInputElement).value
+        expect(search()).toBe('zzz')
 
-      /* A change is written for this kehikko, over everything else it kept. */
-      fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'yyy' } })
-      expect(search()).toBe('yyy')
-      await settle(400)
-      expect(sent.at(-1)).toEqual({ state: { ...saved, sifting: { ...saved.sifting, query: 'yyy' } }, kehikko: 1 })
+        /* A change is written for this kehikko, over everything else it kept. */
+        fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'yyy' } })
+        expect(search()).toBe('yyy')
+        await settle(400)
+        expect(sent.at(-1)).toEqual({ state: { ...saved, sifting: { ...saved.sifting, query: 'yyy' } }, kehikko: 1 })
 
-      /* Another kehikko shows its own filter, and one that kept nothing shows the defaults. */
-      await move({ kehikko: { id: 2, name: 'Two' }, kept: KEPT.write({ sifting: { query: 'two', standing: 'all' }, ordering: 'key' }) })
-      expect(search()).toBe('two')
-      await move({ kehikko: { id: 3, name: 'Three' }, kept: null })
-      expect(search()).toBe('')
-    } finally {
-      window.removeEventListener('message', hear)
-    }
-  })
+        /* Another kehikko shows its own filter, and one that kept nothing shows the defaults. */
+        await move({ kehikko: { id: 2, name: 'Two' }, kept: KEPT.write({ sifting: { query: 'two', standing: 'all' }, ordering: 'key' }) })
+        expect(search()).toBe('two')
+        await move({ kehikko: { id: 3, name: 'Three' }, kept: null })
+        expect(search()).toBe('')
+      } finally {
+        window.removeEventListener('message', hear)
+      }
+    }],
+  )
 
   test('the kept string is read strictly', () => {
     expect(KEPT.read(null)).toBeNull()
@@ -406,16 +455,22 @@ test('hosted, the page declares its header, draws no pills and no select, and ke
   expect(document.body.textContent).toContain('1 of 1')
 })
 
-test('the standing and the order are pressed through the same menu a host would press them in', async () => {
-  serve()
-  await open({ epic: 'a' })
-  await screen.findByText('Title of a')
-  fireEvent.click(await screen.findByLabelText(/^Menu/))
-  fireEvent.click(await screen.findByRole('menuitemradio', { name: /^✓?\s*Uncited$/ }))
-  /* The one entry has times: 1, so uncited leaves nothing, and the count says so beside the search. */
-  await waitFor(() => expect(document.body.textContent).toContain('0 of 1'))
-  expect(document.body.textContent).toContain('show everything')
-})
+journey('UC-CITATIONS-8',
+  ["Given the only entry is cited", async () => {
+    serve()
+    await open({ epic: 'a' })
+    await screen.findByText('Title of a')
+  }],
+  ["When I choose Uncited", async () => {
+    fireEvent.click(await screen.findByLabelText(/^Menu/))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /^✓?\s*Uncited$/ }))
+  }],
+  ["Then the count falls to zero and I can clear the filter", async () => {
+    /* The one entry has times: 1, so uncited leaves nothing, and the count says so beside the search. */
+    await waitFor(() => expect(document.body.textContent).toContain('0 of 1'))
+    expect(document.body.textContent).toContain('show everything')
+  }],
+)
 
 describe('the footer the host draws', () => {
   type Sent = { type: string; items?: { id: string; kind: string; text?: string; value?: string }[]; id?: string; ok?: boolean }
@@ -456,16 +511,22 @@ describe('the footer the host draws', () => {
     expect(screen.queryByRole('heading')).toBeNull()
   })
 
-  test('a search typed into the footer narrows the list, and Show everything beside the count puts it back', async () => {
-    await footed({ footer: true, footerKinds: ['text', 'run', 'input'] })
-    expect(await press('search', { text: 'zzz' })).toMatchObject({ ok: true })
-    await waitFor(() => expect(item('count')?.text).toBe('0 of 1'))
-    expect(item('search')?.value).toBe('zzz')
-    expect(item('everything')?.kind).toBe('run')
-    expect(await press('everything')).toMatchObject({ ok: true })
-    await waitFor(() => expect(item('count')?.text).toBe('1 of 1'))
-    expect(item('everything')).toBeUndefined()
-  })
+  journey('UC-CITATIONS-9',
+    ["Given the footer offers search", async () => {
+      await footed({ footer: true, footerKinds: ['text', 'run', 'input'] })
+    }],
+    ["When I type a missing term", async () => {
+      expect(await press('search', { text: 'zzz' })).toMatchObject({ ok: true })
+    }],
+    ["Then the count falls and Show everything restores the list", async () => {
+      await waitFor(() => expect(item('count')?.text).toBe('0 of 1'))
+      expect(item('search')?.value).toBe('zzz')
+      expect(item('everything')?.kind).toBe('run')
+      expect(await press('everything')).toMatchObject({ ok: true })
+      await waitFor(() => expect(item('count')?.text).toBe('1 of 1'))
+      expect(item('everything')).toBeUndefined()
+    }],
+  )
 
   test('a host that draws a footer but no field gets no search: the page keeps it, with the count beside it', async () => {
     await footed({ footer: true })
@@ -481,3 +542,19 @@ describe('the footer the host draws', () => {
     expect(screen.getByLabelText('Filter the bibliography')).toBeTruthy()
   })
 })
+
+journey('UC-CITATIONS-11',
+  ["Given the methods reference is newer than the introduction", async () => {
+    serveThree()
+    await open({ epic: 'a', parts: PARTS() })
+    await screen.findByText('Title of intro')
+  }],
+  ["When I choose Newest", async () => {
+    fireEvent.click(await screen.findByLabelText(/^Menu/))
+    fireEvent.change(await screen.findByLabelText('Order'), { target: { value: 'year' } })
+  }],
+  ["Then methods comes first and all three entries remain", async () => {
+    await waitFor(() => expect(screen.getAllByText(/^Title of /)[0]!.textContent).toBe('Title of methods'))
+    expect(screen.getByText('3 of 3')).toBeTruthy()
+  }],
+)
